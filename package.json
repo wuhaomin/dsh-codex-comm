@@ -1,6 +1,6 @@
 {
   "name": "dsh-codex-comm",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Two-way session sync between DeepSeek Harness and Codex: one repo, a DSH plugin and a Codex skill.",
   "license": "MIT",
   "type": "module",
@@ -11,6 +11,7 @@
   "engines": { "node": ">=22.5.0", "dsh": "*" },
   "exports": {
     ".": "./lib/index.js",
+    "./client": "./lib/client.js",
     "./locale/*.json": "./locale/*.json",
     "./cordis.patch.yml": "./cordis.patch.yml",
     "./package.json": "./package.json"
@@ -23,9 +24,19 @@
     "README.md",
     "docs/",
     "skills/",
+    "codex-plugin/",
     "LICENSE"
   ],
   "dsh": {
-    "bundle": { "patch": "./cordis.patch.yml" }
+    "bundle": { "patch": "./cordis.patch.yml" },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-api-remotes",
+        "@deepseek-ai/dsh-client-ui-renderer",
+        "@deepseek-ai/dsh-client-ui-primitives",
+        "@deepseek-ai/dsh-client-ui-sidebar"
+      ]
+    }
   }
 }

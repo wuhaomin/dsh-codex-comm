@@ -74,7 +74,7 @@ const ctx = {
 }
 
 // --- mount the plugin -------------------------------------------------------
-const api = apply(ctx, { codexHome, commHome, maxThreadsPerSync: 3, maxTurnsPerSession: 200, maxCharsPerMessage: 20000 })
+const api = await apply(ctx, { codexHome, commHome, maxThreadsPerSync: 3, maxTurnsPerSession: 200, maxCharsPerMessage: 20000 })
 assert.ok(registered.has('comm_sync'), 'comm_sync must register')
 assert.ok(registered.has('comm_status'), 'comm_status must register')
 assert.ok(registered.has('comm_search'), 'comm_search must register')

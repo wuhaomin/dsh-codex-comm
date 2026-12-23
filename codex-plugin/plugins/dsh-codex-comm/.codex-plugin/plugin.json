@@ -1,0 +1,27 @@
+{
+  "name": "dsh-codex-comm",
+  "version": "1.1.0",
+  "description": "Two-way session sync between Codex and DeepSeek Harness.",
+  "author": {
+    "name": "wuhaomin"
+  },
+  "homepage": "https://github.com/wuhaomin/dsh-codex-comm",
+  "repository": "https://github.com/wuhaomin/dsh-codex-comm",
+  "license": "MIT",
+  "keywords": ["dsh", "deepseek-harness", "sync", "sessions"],
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "DSH ⇄ Codex Sync",
+    "shortDescription": "Sync sessions with DeepSeek Harness",
+    "longDescription": "Two-way session sync between Codex and DeepSeek Harness through a shared folder. Click the composer icon to adopt the DSH sessions that are waiting, or ask in your own words to export, search or check status.",
+    "developerName": "wuhaomin",
+    "category": "Productivity",
+    "capabilities": [],
+    "composerIcon": "./assets/sync.svg",
+    "defaultPrompt": [
+      "Sync my sessions with DeepSeek Harness: adopt everything that is waiting, then report what changed.",
+      "Check the DSH ⇄ Codex sync status and tell me what is pending.",
+      "Search both my Codex history and my DeepSeek Harness history for a keyword I give you."
+    ]
+  }
+}
