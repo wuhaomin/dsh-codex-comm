@@ -125,3 +125,10 @@ Ordinals are dense and start at 0. Every `turn_id` also appears as its own
 plugin. `ledger.dsh-to-codex.json` is keyed by DSH session id and written only by
 the Codex skill. `state.dsh-export.json` uses the same shape and records which DSH
 sessions were exported at which content hash.
+
+The Codex-to-DSH entry stores `omittedTurns` to keep the initial history gap
+stable across appends. The reverse entry stores `resumeVersion`, `rolloutHash`
+and the physical `lineCount` including any checkpoint. The hash covers the
+entire local file. Source comparison uses ordered user and assistant text,
+so regenerated tool results or IDs alone cannot cause an append. A changed
+local file or a different text prefix blocks the update.

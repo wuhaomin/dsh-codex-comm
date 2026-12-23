@@ -27,7 +27,10 @@ function visibleMessage(event) {
 {
   const { events } = threadToDshEvents(thread)
   const nodes = events.filter(e => e.surfaceOp === 'append').map(e => e.seq)
-  assert.equal(planCheckpoint(events, nodes, events.length, null, 100000), null)
+  // Even a tiny foreign tool call must not reach the target provider.
+  assert.ok(planCheckpoint(events, nodes, events.length, null, 100000))
+  const plain = threadToDshEvents({ turns: [{ items: [{ type: 'userMessage', text: 'hi' }] }] }).events
+  assert.equal(planCheckpoint(plain, plain.filter(e => e.surfaceOp === 'append').map(e => e.seq), plain.length), null)
   assert.equal(planCheckpoint(events, nodes, 0), null)
 }
 

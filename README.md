@@ -138,25 +138,40 @@ DSH profile patch override:
 
 ## Continuing an imported conversation
 
-When you send the first message in a Codex mirror, DSH checks the imported
-history before its own model-based compaction runs. Above 24 KiB, the plugin
-uses a local checkpoint containing the original goal and recent questions
-and answers. It leaves tool traces in the transcript and keeps them out of the
-checkpoint. The full imported event log stays on disk. Use `comm_search`
-for older details. No external summarization request is needed.
-The checkpoint records DSH's own token price for the replaced range, respects
-an active compaction lock, and never fails a turn: a guard error is logged and
-the turn continues unchanged.
+**Codex to DSH.** When you continue an imported conversation, the plugin
+checks the imported prefix before the first model step. A tool call, a tool
+result or more than 24 KiB of history triggers a local checkpoint. It contains
+text excerpts of the original objective and recent dialogue. The original
+events remain available on disk. DSH's own instructions, new input, tools and
+local turns stay outside this budget. A local summary adapter also handles
+DSH compaction requests for the historical `codex-sync` provider, including
+model switches. Restart DSH after installing the update.
 
-The limit covers only the imported prefix. DSH supplies its own instructions,
-tools and subsequent local messages. It also applies to existing mirrors
-tracked by the sync ledger. Restart DSH after updating the plugin.
+**DSH to Codex.** The skill keeps user and assistant text in the conversation.
+Tool calls and outputs stay in the shared export. Oversized histories get
+a Codex `compacted` record with a bounded `replacement_history`. Existing
+unmodified legacy mirrors can receive a checkpoint without rewriting the
+original log. Review the preview first. Locally continued copies are preserved.
+
+```bash
+node "$CODEX_HOME/skills/dsh-codex-comm/scripts/comm.mjs" adopt --upgrade --dry-run
+node "$CODEX_HOME/skills/dsh-codex-comm/scripts/comm.mjs" adopt --upgrade
+```
+
+Use `maxContextBytes` in DSH or `DSH_CODEX_CONTEXT_BYTES` for the Codex skill
+to adjust the serialized UTF-8 history budget (minimum 2048, default 24576).
+This is a byte limit on imported history. The destination's model, current
+prompt, native tools and response length still determine the full request size.
+Use `comm_search` or the skill's `search` command for details omitted from a checkpoint.
 
 ## Limits
 
 - Codex tool calls become DSH tool calls with the tool's original name and
   arguments; outputs are truncated at `maxCharsPerMessage`.
-- Codex reasoning summaries are dropped, not imported.
+- The initial DSH import keeps the first turn and the newest turns up to
+  `maxTurnsPerSession`. At a limit of one it keeps the newest turn. Later
+  updates preserve that selection and append completed turns.
+- Codex reasoning summaries are omitted.
 - DSH sessions that have no user message are not exported.
 - First adoption creates a separate Codex thread. Later updates can append to
   that thread while it remains an unchanged legacy mirror. Independent edits
@@ -166,12 +181,13 @@ tracked by the sync ledger. Restart DSH after updating the plugin.
   transcript on disk and out of that list.
 - An adopted thread is written as `history_mode: legacy`, the same shape Codex uses
   for a thread whose items are not yet projected into `thread_history_1.sqlite`.
-  Codex reads the messages from the rollout. Tool calls and outputs are kept as
-  response items, and legacy clients may render only the conversation text.
+  Codex reads the messages from the rollout.
 
 ## Verification
 
-Run `node test/smoke.mjs` and `node test/context.mjs` to check conversion and replay. With a local Codex history and
+Run `node test/smoke.mjs`, `node test/context.mjs`, `node test/history.mjs` and
+`node test/summarizer.mjs` to check conversion and replay. Run `node test/resume-local.mjs`
+to verify the installed Codex CLI sends bounded history to a loopback test server. With a local Codex history and
 the Codex CLI on PATH, run `node test/roundtrip.mjs` and
 `node test/e2e-adopt.mjs --app-server`. These exercise an in-memory DSH adapter
 and a temporary Codex database, including listing and reading messages through

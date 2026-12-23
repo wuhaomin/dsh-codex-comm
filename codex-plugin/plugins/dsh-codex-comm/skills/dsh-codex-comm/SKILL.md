@@ -52,6 +52,10 @@ node "$CODEX_HOME/skills/dsh-codex-comm/scripts/comm.mjs" search "keyword" --lim
 
 - Always run `status` first, then `adopt --dry-run`, and show the user what would be
   adopted before running `adopt` for real.
+- Use `adopt --upgrade --dry-run` and then `adopt --upgrade` to protect existing
+  unmodified mirrors with a local checkpoint. Install both files in `scripts/`.
+  Imported tools stay in the shared export. Large histories use text excerpts
+  for continuation, with a default budget of 24 KiB.
 - Adoption skips unchanged sources. New turns append to an unchanged mirror.
   Report conflicts without changing the user's local continuation.
 - If nothing is waiting, explain that the DSH sidebar button exports native

@@ -6,10 +6,11 @@
 // dependencies, no build step.
 //
 //   node comm.mjs status
-//   node comm.mjs adopt [--limit N] [--dry-run] [--no-register] [--force]
+//   node comm.mjs adopt [--limit N] [--dry-run] [--no-register] [--force] [--upgrade]
 //   node comm.mjs export [--limit N] [--ids a,b] [--include-archived]
 //   node comm.mjs sync
 //   node comm.mjs search <query> [--limit N]
+import { checkpoint, newMessages } from './history.mjs'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync, appendFileSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -227,7 +228,25 @@ function isPending(meta, known) {
   return !known || Boolean(meta.hash && known.hash !== meta.hash)
 }
 
-function prepareRollout(input, threadId, sourceId) {
+// Codex refuses to resume a thread under a provider other than the one it was
+// recorded with, so an adopted thread takes the adopting installation's default
+// provider instead of the export's placeholder.
+function localDefaults() {
+  const result = { provider: 'openai' }
+  try {
+    for (const raw of readFileSync(join(paths.codexHome, 'config.toml'), 'utf8').split(/\r?\n/)) {
+      const line = raw.trim()
+      if (line.startsWith('[')) break
+      const provider = /^model_provider\s*=\s*["']([^"']+)["']/.exec(line)
+      if (provider) result.provider = provider[1]
+    }
+  } catch {
+    /* no config file: Codex uses its built-in defaults */
+  }
+  return result
+}
+
+function prepareRollout(input, threadId, sourceId, provider) {
   if (input[0]?.type !== 'session_meta') throw new Error('Missing session metadata')
   const lines = []
   let turnId
@@ -235,13 +254,21 @@ function prepareRollout(input, threadId, sourceId) {
   // model context and fallback readers use response_item.
   for (const line of input) {
     const p = line.payload
+    // Keep tool traces in the shared archive only, including legacy exports.
+    if (!['session_meta', 'event_msg', 'turn_context', 'response_item'].includes(line.type)) continue
+    if (line.type === 'response_item') {
+      if (p.type !== 'message' || !['user', 'assistant'].includes(p.role)) continue
+      const text = textOfContent(p.content)
+      if (!text.trim()) continue
+      p.content = [{ type: p.role === 'user' ? 'input_text' : 'output_text', text }]
+    }
     if (line.type === 'session_meta') {
-      Object.assign(p, { id: threadId, session_id: threadId, source: 'vscode',
+      Object.assign(p, { id: threadId, session_id: threadId, source: 'vscode', model_provider: provider,
         originator: 'dsh-codex-comm', imported_from: { kind: 'dsh', session_id: sourceId } })
     }
     if (line.type === 'event_msg') {
       if (p.type === 'task_started') turnId = p.turn_id
-      if (['user_message', 'agent_message', 'item_completed'].includes(p.type)) continue
+      if (!['task_started', 'task_complete'].includes(p.type)) continue
       if (p.thread_id) p.thread_id = threadId
     }
     lines.push({ ...line, ordinal: lines.length })
@@ -254,14 +281,6 @@ function prepareRollout(input, threadId, sourceId) {
       payload: { ...payload, turn_id: turnId } })
   }
   return lines
-}
-
-// DSH regenerates turn UUIDs on each export. Compare conversation content.
-function contentHash(lines) {
-  return sha256(lines.map(({ type, payload }) => {
-    const { internal_chat_message_metadata_passthrough, ...item } = payload
-    return type === 'response_item' ? item : [type, payload.type]
-  }))
 }
 
 async function adopt(options) {
@@ -278,6 +297,7 @@ async function adopt(options) {
     result.notes.push('node:sqlite is unavailable; falling back to --no-register (rollout file + legacy index only)')
   }
   const register = options.register && Boolean(DatabaseSync) && existsSync(paths.stateDb)
+  const defaults = localDefaults()
   let db = null
   let backedUp = null
 
@@ -286,7 +306,8 @@ async function adopt(options) {
     const { meta, file } = entry
     if (options.ids && !options.ids.includes(meta.id)) continue
     const known = ledger.entries[meta.id]
-    if (!isPending(meta, known) && !options.force) {
+    const upgradeOnly = !isPending(meta, known) && options.upgrade && !known?.resumeVersion
+    if (!isPending(meta, known) && !options.force && !upgradeOnly) {
       result.skipped += 1
       continue
     }
@@ -301,25 +322,38 @@ async function adopt(options) {
       const atMs = Number(meta.createdAtMs) || Date.now()
       const threadId = known?.codexThreadId || uuidV7(atMs, meta.id)
       const target = rolloutPathFor(threadId, atMs)
-      const lines = prepareRollout(input, threadId, meta.id)
+      const lines = prepareRollout(input, threadId, meta.id, defaults.provider)
       let previous = ''
-      let offset = 0
+      let existing = []
+      let delta = lines
       if (known) {
         if (known.rolloutPath !== target || !known.rolloutHash) throw new Error('Cannot verify previous import')
         previous = readFileSync(target, 'utf8')
-        offset = known.lineCount
-        if (sha256(previous) !== known.rolloutHash || contentHash(lines.slice(0, offset)) !== known.contentHash) {
+        if (sha256(previous) !== known.rolloutHash) {
+          if (upgradeOnly) {
+            result.skipped += 1
+            result.notes.push(meta.id + ': locally modified mirror preserved')
+            continue
+          }
           throw new Error('History diverged. Local Codex messages were preserved.')
         }
-        if (offset === lines.length) {
-          if (!options.dryRun) { known.hash = meta.hash; writeLedger(ledger) }
-          result.skipped += 1
-          continue
-        }
-        if (lines[offset]?.payload.type !== 'task_started') throw new Error('Expected a complete new turn')
+        existing = parseJsonLines(previous)
+        delta = newMessages(lines, existing)
       } else if (existsSync(target)) {
         throw new Error('Rollout already exists outside the sync ledger')
       }
+      // A migration only appends a checkpoint. Never advance a thread's
+      // position in the sidebar merely for changing its resume context.
+      const migration = known && !delta.length
+      const compacted = checkpoint([...existing, ...delta], Number(process.env.DSH_CODEX_CONTEXT_BYTES))
+      if (compacted && (delta.length || !known?.resumeVersion)) delta.push(compacted)
+      if (!delta.length) {
+        if (!options.dryRun) { known.hash = meta.hash; known.resumeVersion = 1; writeLedger(ledger) }
+        result.skipped += 1
+        continue
+      }
+      const lineCount = existing.length + delta.length
+      delta.forEach((line, i) => { line.ordinal = existing.length + i })
 
       if (options.dryRun) {
         result.adopted += 1
@@ -327,7 +361,7 @@ async function adopt(options) {
           dshSessionId: meta.id,
           codexThreadId: threadId,
           title: meta.title,
-          lines: lines.length,
+          lines: lineCount,
           rollout: target,
           register,
           dryRun: true,
@@ -335,7 +369,7 @@ async function adopt(options) {
         continue
       }
 
-      const suffix = lines.slice(offset).map((line) => JSON.stringify(line)).join('\n') + '\n'
+      const suffix = delta.map((line) => JSON.stringify(line)).join('\n') + '\n'
       if (register && !db) {
         db = new DatabaseSync(paths.stateDb)
         db.exec('PRAGMA busy_timeout=5000')
@@ -352,10 +386,15 @@ async function adopt(options) {
       if (register && known?.registered) {
         const updated = Number(meta.updatedAtMs) || atMs
         const sec = Math.trunc(updated / 1000)
-        const change = db.prepare(`UPDATE threads SET updated_at=?, updated_at_ms=?, recency_at=?, recency_at_ms=?
-          WHERE id=? AND rollout_path=? AND originator='dsh-codex-comm' AND history_mode='legacy'`)
-          .run(sec, updated, sec, updated, threadId, target)
-        if (!change.changes) throw new Error('Cannot update a moved or converted thread')
+        if (migration) {
+          const row = db.prepare("SELECT 1 FROM threads WHERE id=? AND rollout_path=? AND archived=0 AND originator='dsh-codex-comm' AND history_mode='legacy'").get(threadId, target)
+          if (!row) throw new Error('Cannot update a moved or converted thread')
+        } else {
+          const change = db.prepare(`UPDATE threads SET updated_at=?, updated_at_ms=?, recency_at=?, recency_at_ms=?
+            WHERE id=? AND rollout_path=? AND originator='dsh-codex-comm' AND history_mode='legacy'`)
+            .run(sec, updated, sec, updated, threadId, target)
+          if (!change.changes) throw new Error('Cannot update a moved or converted thread')
+        }
       } else if (register) {
         const createdAtSec = Math.trunc(atMs / 1000)
         const updatedAtMs = Number(meta.updatedAtMs) || atMs
@@ -372,7 +411,7 @@ async function adopt(options) {
           createdAtSec,
           Math.trunc(updatedAtMs / 1000),
           'vscode',
-          'openai',
+          defaults.provider,
           meta.cwd ?? '',
           meta.title ?? '',
           JSON.stringify({ type: 'read-only' }),
@@ -396,14 +435,14 @@ async function adopt(options) {
         registered = true
       }
 
-      if (known && statSync(target).size !== Buffer.byteLength(previous)) throw new Error('Codex history changed during sync')
+      if (known && sha256(readFileSync(target, 'utf8')) !== known.rolloutHash) throw new Error('Codex history changed during sync')
       writeFileSync(target, suffix, { flag: known ? 'a' : 'wx' })
-      appendFileSync(paths.sessionIndex, `${indexLine}\n`, 'utf8')
+      if (!migration) appendFileSync(paths.sessionIndex, `${indexLine}\n`, 'utf8')
       if (register) db.exec('COMMIT')
       ledger.entries[meta.id] = {
         rolloutHash: sha256(previous + suffix),
-        lineCount: lines.length,
-        contentHash: contentHash(lines),
+        lineCount,
+        resumeVersion: 1,
         sourceId: meta.id,
         codexThreadId: threadId,
         rolloutPath: target,
@@ -418,7 +457,7 @@ async function adopt(options) {
         dshSessionId: meta.id,
         codexThreadId: threadId,
         title: meta.title,
-        lines: lines.length,
+        lines: lineCount,
         rollout: target,
         registered,
       })
