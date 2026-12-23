@@ -19,6 +19,17 @@ repository that both agents install directly.
    apps are on different machines, run Codex `export` first and share the store
    privately. It contains conversation text and tool output.
 
+## Sidebar
+
+The plugin adds two controls to the DSH sidebar:
+
+- **Recent sessions** above the workspace list: the latest DSH sessions,
+  including imported Codex mirrors, with pinned sessions on top. Click a row to
+  open it, use the pin icon to pin or unpin, and expand the list for up to
+  twenty rows. It reads DSH's own session list, so it stays in step with the
+  native sidebar.
+- **Sync** at the right of the account row.
+
 ## How it works
 
 Neither agent writes into the other's database. Both write plain files into one

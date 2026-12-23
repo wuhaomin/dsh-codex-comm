@@ -1,6 +1,6 @@
 {
   "name": "dsh-codex-comm",
-  "version": "1.1.2",
+  "version": "1.2.0",
   "description": "Two-way session sync between DeepSeek Harness and Codex: one repo, a DSH plugin and a Codex skill.",
   "license": "MIT",
   "type": "module",
@@ -36,7 +36,11 @@
         "@deepseek-ai/dsh-api-remotes",
         "@deepseek-ai/dsh-client-ui-renderer",
         "@deepseek-ai/dsh-client-ui-primitives",
-        "@deepseek-ai/dsh-client-ui-sidebar"
+        "@deepseek-ai/dsh-client-ui-context-menu",
+        "@deepseek-ai/dsh-client-ui-sidebar",
+        "@deepseek-ai/dsh-client-ui-workspace",
+        "@deepseek-ai/dsh-client-ui-session",
+        "@deepseek-ai/dsh-client-ui-session-status"
       ]
     }
   }
