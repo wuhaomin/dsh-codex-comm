@@ -8,7 +8,16 @@ repository that both agents install directly.
 | DeepSeek Harness | the repository root as a DSH bundle | Plugins → Add plugin → `github:wuhaomin/dsh-codex-comm` |
 | Codex | the `skills/dsh-codex-comm` skill | `$CODEX_HOME/skills/dsh-codex-comm` |
 
-After both sides are installed, each agent can see the other's sessions.
+## Sync from the desktop
+
+1. Click the sync icon at the right of the DSH account row. DSH imports
+   Codex conversations and exports native DSH conversations to the shared folder.
+2. Run the Codex skill to preview and adopt the waiting sessions. The Codex
+   composer shortcut sends a prompt to the skill. DSH never writes to Codex's
+   database. The DSH toast reports how many sessions still need adoption.
+3. Expand the destination workspace to open the imported conversation. If the
+   apps are on different machines, run Codex `export` first and share the store
+   privately. It contains conversation text and tool output.
 
 ## How it works
 
@@ -27,8 +36,11 @@ shared folder, the **comm store** (default `~/.dsh-codex-comm`, override with
   backup/                      state_5.sqlite copies taken before a Codex write
 ```
 
-Each ledger has exactly one writer, so the two agents can never race on a file.
-Every operation is idempotent: a source that is already in the ledger is skipped.
+The receiving side maintains its ledger. A repeated sync skips unchanged
+sources. A source with new complete turns can extend its existing mirror.
+If the mirror was continued locally or its history diverged, the sync reports
+a conflict and preserves the local conversation. Imported sessions are excluded
+from reverse export to prevent loops.
 
 ```
 DSH session ──export──▶ dsh/<id>.jsonl ──adopt──▶ Codex rollout + threads row
@@ -52,10 +64,10 @@ https://github.com/wuhaomin/dsh-codex-comm
 or, with the CLI:
 
 ```sh
-dsh plugin --profile desktop add "github:wuhaomin/dsh-codex-comm#v1.0.0"
+dsh plugin --profile desktop add "github:wuhaomin/dsh-codex-comm#main"
 ```
 
-The plugin is host-only: it adds three tools and no UI.
+Restart DSH after installation to reload the host service and sidebar button.
 
 ### Codex
 
@@ -114,14 +126,24 @@ DSH profile patch override:
   arguments; outputs are truncated at `maxCharsPerMessage`.
 - Codex reasoning summaries are dropped, not imported.
 - DSH sessions that have no user message are not exported.
-- Adopting a DSH session creates a new Codex thread. It does not merge into an
-  existing Codex thread, and it never deletes anything.
+- First adoption creates a separate Codex thread. Later updates can append to
+  that thread while it remains an unchanged legacy mirror. Independent edits
+  are never merged. Old `dsh-codex-sidebar` mirrors are excluded from export
+  and remain separate from the new plugin's imports.
 - The Codex thread list comes from `state_5.sqlite`; `--no-register` keeps the
   transcript on disk and out of that list.
 - An adopted thread is written as `history_mode: legacy`, the same shape Codex uses
   for a thread whose items are not yet projected into `thread_history_1.sqlite`.
-  The thread appears in the list and reads back from its rollout file; Codex builds
-  the paginated projection itself the first time it opens the thread.
+  Codex reads the messages from the rollout. Tool calls and outputs are kept as
+  response items, and legacy clients may render only the conversation text.
+
+## Verification
+
+Run `node test/smoke.mjs` for the converters. With a local Codex history and
+the Codex CLI on PATH, run `node test/roundtrip.mjs` and
+`node test/e2e-adopt.mjs --app-server`. These exercise an in-memory DSH adapter
+and a temporary Codex database, including listing and reading messages through
+Codex. No model request is required.
 
 ## Format
 

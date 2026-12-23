@@ -62,16 +62,21 @@ One JSON object per line, exactly the shape Codex writes into
 `~/.codex/sessions/**/rollout-*.jsonl`:
 
 ```json
-{"timestamp":"2026-12-23T02:00:00.000Z","ordinal":0,"type":"session_meta","payload":{ "id":"session-abc", "session_id":"session-abc", "cwd":"G:\\ds", "originator":"dsh-codex-comm", "source":"exec", "thread_source":"user", "model_provider":"openai", "imported_from":{"kind":"dsh","session_id":"session-abc"} }}
+{"timestamp":"2026-12-23T02:00:00.000Z","ordinal":0,"type":"session_meta","payload":{ "id":"session-abc", "session_id":"session-abc", "cwd":"G:\\ds", "originator":"dsh-codex-comm", "source":"vscode", "thread_source":"user", "model_provider":"openai", "imported_from":{"kind":"dsh","session_id":"session-abc"} }}
 {"timestamp":"…","ordinal":1,"type":"event_msg","payload":{"type":"task_started","turn_id":"…","root_turn_id":"…","started_at":1797993000,"collaboration_mode_kind":"default"}}
-{"timestamp":"…","ordinal":2,"type":"turn_context","payload":{"turn_id":"…","root_turn_id":"…","cwd":"G:\\ds","approval_policy":"never","model":"dsh-import"}}
+{"timestamp":"…","ordinal":2,"type":"turn_context","payload":{"turn_id":"…","root_turn_id":"…","cwd":"G:\\ds","approval_policy":"on-request","model":"dsh-import"}}
 {"timestamp":"…","ordinal":3,"type":"response_item","payload":{"type":"message","id":"msg_…","role":"user","content":[{"type":"input_text","text":"…"}]}}
-{"timestamp":"…","ordinal":4,"type":"event_msg","payload":{"type":"item_completed","thread_id":"session-abc","turn_id":"…","item":{"type":"UserMessage","id":"…","content":[{"type":"text","text":"…","text_elements":[]}]}}}
+{"timestamp":"…","ordinal":4,"type":"event_msg","payload":{"type":"user_message","turn_id":"…","message":"…","images":[],"local_images":[],"text_elements":[]}}
 {"timestamp":"…","ordinal":5,"type":"response_item","payload":{"type":"message","status":"completed","id":"msg_…","role":"assistant","content":[{"type":"output_text","text":"…","annotations":[],"logprobs":[]}],"phase":"final_answer"}}
-{"timestamp":"…","ordinal":6,"type":"response_item","payload":{"type":"function_call","id":"fc_…","name":"shell","arguments":"{…}","call_id":"call_1"}}
-{"timestamp":"…","ordinal":7,"type":"response_item","payload":{"type":"function_call_output","id":"fco_…","call_id":"call_1","output":"…"}}
-{"timestamp":"…","ordinal":8,"type":"event_msg","payload":{"type":"task_complete","turn_id":"…","root_turn_id":"…","last_agent_message":"…"}}
+{"timestamp":"…","ordinal":6,"type":"event_msg","payload":{"type":"agent_message","turn_id":"…","message":"…","phase":"final_answer"}}
+{"timestamp":"…","ordinal":7,"type":"response_item","payload":{"type":"function_call","id":"fc_…","name":"shell","arguments":"{…}","call_id":"call_1"}}
+{"timestamp":"…","ordinal":8,"type":"response_item","payload":{"type":"function_call_output","id":"fco_…","call_id":"call_1","output":"…"}}
+{"timestamp":"…","ordinal":9,"type":"event_msg","payload":{"type":"task_complete","turn_id":"…","root_turn_id":"…","last_agent_message":"…"}}
 ```
+
+Adoption maps the DSH ID to a stable Codex UUID in the filename, session
+metadata and database row. The source ID stays in `imported_from.session_id`.
+Each message has a context record and a display event for legacy history.
 
 Ordinals are dense and start at 0. Every `turn_id` also appears as its own
 `root_turn_id`, so a thread has no parent chain to resolve.

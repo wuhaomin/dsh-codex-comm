@@ -52,15 +52,17 @@ node "$CODEX_HOME/skills/dsh-codex-comm/scripts/comm.mjs" search "keyword" --lim
 
 - Always run `status` first, then `adopt --dry-run`, and show the user what would be
   adopted before running `adopt` for real.
-- Adoption is idempotent: a DSH session already in `ledger.dsh-to-codex.json` is
-  skipped, and re-running never duplicates a thread.
+- Adoption skips unchanged sources. New turns append to an unchanged mirror.
+  Report conflicts without changing the user's local continuation.
+- If nothing is waiting, explain that the DSH sidebar button exports native
+  sessions first. A Codex export is picked up on the next DSH sync.
 - `--no-register` writes only the rollout file and the legacy index, leaving
   `state_5.sqlite` untouched. Use it when the user wants the transcript on disk but
   not in the desktop thread list.
 - Nothing is ever deleted from Codex. Removing a synced thread is a manual step the
   user performs in Codex.
-- If `node:sqlite` is unavailable, `adopt --no-register` and `export` still work for
-  plain files; say so instead of retrying.
+- Without `node:sqlite`, `adopt --no-register` still writes rollout files.
+  Export and database registration require SQLite.
 
 ## Reporting
 

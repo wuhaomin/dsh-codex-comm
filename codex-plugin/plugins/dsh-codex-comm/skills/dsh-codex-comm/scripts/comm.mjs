@@ -11,7 +11,7 @@
 //   node comm.mjs sync
 //   node comm.mjs search <query> [--limit N]
 import { createHash } from 'node:crypto'
-import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync, appendFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync, appendFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 
@@ -78,12 +78,12 @@ function sha256(text) {
   return createHash('sha256').update(typeof text === 'string' ? text : JSON.stringify(text)).digest('hex')
 }
 
-function uuidV7(timeMs = Date.now()) {
+function uuidV7(timeMs, sourceId) {
   const bytes = Buffer.alloc(16)
   const ms = BigInt(Math.max(0, Math.trunc(timeMs)))
   bytes.writeUIntBE(Number((ms >> 16n) & 0xffffffffn), 0, 4)
   bytes.writeUIntBE(Number(ms & 0xffffn), 4, 2)
-  const random = createHash('sha256').update(String(timeMs)).update(String(Math.random())).digest()
+  const random = createHash('sha256').update(String(timeMs)).update(sourceId).digest()
   for (let i = 6; i < 16; i += 1) bytes[i] = random[i]
   bytes[6] = (bytes[6] & 0x0f) | 0x70
   bytes[8] = (bytes[8] & 0x3f) | 0x80
@@ -147,9 +147,9 @@ function listDshExports() {
   for (const name of readdirSync(paths.dshDir)) {
     if (!name.endsWith('.meta.json')) continue
     const meta = readJson(join(paths.dshDir, name), null)
-    if (!meta || meta.format !== DSH_EXPORT_FORMAT || typeof meta.id !== 'string') continue
+    if (!meta || meta.format !== DSH_EXPORT_FORMAT || typeof meta.id !== 'string' || name !== `${meta.id}.meta.json`) continue
     const file = join(paths.dshDir, `${meta.id}.jsonl`)
-    if (!existsSync(file)) continue
+    if (!existsSync(file) || /^session-(?:comm-|cx\d*-)/.test(meta.id)) continue
     out.push({ file, meta, sizeBytes: statSync(file).size })
   }
   return out.sort((a, b) => (b.meta.updatedAtMs ?? 0) - (a.meta.updatedAtMs ?? 0))
@@ -192,7 +192,7 @@ function openReadOnly(DatabaseSync, path) {
 function status() {
   const ledger = readLedger()
   const all = listDshExports()
-  const pending = all.filter((entry) => !ledger.entries[entry.meta.id])
+  const pending = all.filter(({ meta }) => isPending(meta, ledger.entries[meta.id]))
   const exported = listCodexExports()
   return {
     codexHome: paths.codexHome,
@@ -212,24 +212,56 @@ function status() {
 function rolloutPathFor(threadId, atMs) {
   const stamp = localStamp(atMs)
   const dir = join(paths.sessions, stamp.year, stamp.month, stamp.day)
-  ensureDir(dir)
   return join(dir, `rollout-${stamp.date}T${stamp.time}-${threadId}.jsonl`)
 }
 
-function backupStateDb() {
-  if (!existsSync(paths.stateDb)) return null
+function backupStateDb(db) {
   ensureDir(paths.backupDir)
-  const stamp = localStamp(Date.now())
-  const target = join(paths.backupDir, `state_5.${stamp.date}T${stamp.time}.sqlite`)
-  const copied = []
-  for (const suffix of ['', '-wal', '-shm']) {
-    const source = paths.stateDb + suffix
-    if (!existsSync(source)) continue
-    const destination = target + suffix
-    copyFileSync(source, destination)
-    copied.push(destination)
+  const file = join(paths.backupDir, `state_5.${Date.now()}-${process.pid}.sqlite`)
+  // Include committed WAL pages in one consistent snapshot while Codex is open.
+  db.prepare('VACUUM INTO ?').run(file)
+  return file
+}
+
+function isPending(meta, known) {
+  return !known || Boolean(meta.hash && known.hash !== meta.hash)
+}
+
+function prepareRollout(input, threadId, sourceId) {
+  if (input[0]?.type !== 'session_meta') throw new Error('Missing session metadata')
+  const lines = []
+  let turnId
+  // Normalize older exports too. Legacy history renders event_msg, while the
+  // model context and fallback readers use response_item.
+  for (const line of input) {
+    const p = line.payload
+    if (line.type === 'session_meta') {
+      Object.assign(p, { id: threadId, session_id: threadId, source: 'vscode',
+        originator: 'dsh-codex-comm', imported_from: { kind: 'dsh', session_id: sourceId } })
+    }
+    if (line.type === 'event_msg') {
+      if (p.type === 'task_started') turnId = p.turn_id
+      if (['user_message', 'agent_message', 'item_completed'].includes(p.type)) continue
+      if (p.thread_id) p.thread_id = threadId
+    }
+    lines.push({ ...line, ordinal: lines.length })
+    if (line.type !== 'response_item' || p.type !== 'message' || !['user', 'assistant'].includes(p.role)) continue
+    const message = textOfContent(p.content)
+    const payload = p.role === 'user'
+      ? { type: 'user_message', message, images: [], local_images: [], text_elements: [] }
+      : { type: 'agent_message', message, phase: p.phase ?? 'final_answer' }
+    lines.push({ type: 'event_msg', timestamp: line.timestamp, ordinal: lines.length,
+      payload: { ...payload, turn_id: turnId } })
   }
-  return copied
+  return lines
+}
+
+// DSH regenerates turn UUIDs on each export. Compare conversation content.
+function contentHash(lines) {
+  return sha256(lines.map(({ type, payload }) => {
+    const { internal_chat_message_metadata_passthrough, ...item } = payload
+    return type === 'response_item' ? item : [type, payload.type]
+  }))
 }
 
 async function adopt(options) {
@@ -252,21 +284,42 @@ async function adopt(options) {
   for (const entry of pending) {
     if (result.processed >= limit) break
     const { meta, file } = entry
-    if (ledger.entries[meta.id] && !options.force) {
+    if (options.ids && !options.ids.includes(meta.id)) continue
+    const known = ledger.entries[meta.id]
+    if (!isPending(meta, known) && !options.force) {
       result.skipped += 1
       continue
     }
     result.processed += 1
     try {
-      const lines = parseJsonLines(readFileSync(file, 'utf8'))
-      if (lines.length === 0) {
+      const input = parseJsonLines(readFileSync(file, 'utf8'))
+      if (input.length === 0) {
         result.skipped += 1
         result.notes.push(`${meta.id}: export file is empty`)
         continue
       }
-      const threadId = meta.codexThreadId && typeof meta.codexThreadId === 'string' ? meta.codexThreadId : uuidV7(meta.createdAtMs || Date.now())
       const atMs = Number(meta.createdAtMs) || Date.now()
+      const threadId = known?.codexThreadId || uuidV7(atMs, meta.id)
       const target = rolloutPathFor(threadId, atMs)
+      const lines = prepareRollout(input, threadId, meta.id)
+      let previous = ''
+      let offset = 0
+      if (known) {
+        if (known.rolloutPath !== target || !known.rolloutHash) throw new Error('Cannot verify previous import')
+        previous = readFileSync(target, 'utf8')
+        offset = known.lineCount
+        if (sha256(previous) !== known.rolloutHash || contentHash(lines.slice(0, offset)) !== known.contentHash) {
+          throw new Error('History diverged. Local Codex messages were preserved.')
+        }
+        if (offset === lines.length) {
+          if (!options.dryRun) { known.hash = meta.hash; writeLedger(ledger) }
+          result.skipped += 1
+          continue
+        }
+        if (lines[offset]?.payload.type !== 'task_started') throw new Error('Expected a complete new turn')
+      } else if (existsSync(target)) {
+        throw new Error('Rollout already exists outside the sync ledger')
+      }
 
       if (options.dryRun) {
         result.adopted += 1
@@ -282,25 +335,32 @@ async function adopt(options) {
         continue
       }
 
-      writeFileSync(target, `${lines.map((line) => JSON.stringify(line)).join('\n')}\n`, 'utf8')
-
+      const suffix = lines.slice(offset).map((line) => JSON.stringify(line)).join('\n') + '\n'
+      if (register && !db) {
+        db = new DatabaseSync(paths.stateDb)
+        db.exec('PRAGMA busy_timeout=5000')
+      }
+      if (register && !backedUp) backedUp = backupStateDb(db)
+      ensureDir(dirname(target))
       const indexLine = JSON.stringify({
         id: threadId,
         thread_name: meta.title || meta.firstUserMessage || meta.id,
         updated_at: new Date(Number(meta.updatedAtMs) || atMs).toISOString(),
       })
-      appendFileSync(paths.sessionIndex, `${indexLine}\n`, 'utf8')
-
-      let registered = false
-      if (register) {
-        if (db === null) {
-          backedUp = backupStateDb()
-          db = new DatabaseSync(paths.stateDb)
-        }
+      let registered = known?.registered ?? false
+      if (register) db.exec('BEGIN IMMEDIATE')
+      if (register && known?.registered) {
+        const updated = Number(meta.updatedAtMs) || atMs
+        const sec = Math.trunc(updated / 1000)
+        const change = db.prepare(`UPDATE threads SET updated_at=?, updated_at_ms=?, recency_at=?, recency_at_ms=?
+          WHERE id=? AND rollout_path=? AND originator='dsh-codex-comm' AND history_mode='legacy'`)
+          .run(sec, updated, sec, updated, threadId, target)
+        if (!change.changes) throw new Error('Cannot update a moved or converted thread')
+      } else if (register) {
         const createdAtSec = Math.trunc(atMs / 1000)
         const updatedAtMs = Number(meta.updatedAtMs) || atMs
         db.prepare(
-          `INSERT OR IGNORE INTO threads (
+          `INSERT INTO threads (
              id, rollout_path, created_at, updated_at, source, model_provider, cwd, title,
              sandbox_policy, approval_mode, tokens_used, has_user_event, archived,
              cli_version, first_user_message, created_at_ms, updated_at_ms, thread_source,
@@ -311,16 +371,16 @@ async function adopt(options) {
           target,
           createdAtSec,
           Math.trunc(updatedAtMs / 1000),
-          'exec',
+          'vscode',
           'openai',
           meta.cwd ?? '',
           meta.title ?? '',
-          JSON.stringify({ type: 'danger-full-access' }),
-          'never',
+          JSON.stringify({ type: 'read-only' }),
+          'on-request',
           0,
           1,
           0,
-          'dsh-codex-comm/1.0.0',
+          '1.1.1',
           meta.firstUserMessage ?? '',
           atMs,
           updatedAtMs,
@@ -336,7 +396,14 @@ async function adopt(options) {
         registered = true
       }
 
+      if (known && statSync(target).size !== Buffer.byteLength(previous)) throw new Error('Codex history changed during sync')
+      writeFileSync(target, suffix, { flag: known ? 'a' : 'wx' })
+      appendFileSync(paths.sessionIndex, `${indexLine}\n`, 'utf8')
+      if (register) db.exec('COMMIT')
       ledger.entries[meta.id] = {
+        rolloutHash: sha256(previous + suffix),
+        lineCount: lines.length,
+        contentHash: contentHash(lines),
         sourceId: meta.id,
         codexThreadId: threadId,
         rolloutPath: target,
@@ -345,6 +412,7 @@ async function adopt(options) {
         hash: meta.hash ?? sha256(lines.length + ':' + (meta.updatedAtMs ?? 0)),
         syncedAtMs: Date.now(),
       }
+      writeLedger(ledger)
       result.adopted += 1
       result.threads.push({
         dshSessionId: meta.id,
@@ -356,6 +424,7 @@ async function adopt(options) {
       })
     } catch (error) {
       result.failed += 1
+      if (db) { try { db.exec('ROLLBACK') } catch {} }
       result.notes.push(`${meta.id}: ${errMsg(error)}`)
     }
   }
@@ -365,8 +434,7 @@ async function adopt(options) {
   } catch {
     /* closing a read-only handle never matters */
   }
-  if (!options.dryRun) writeLedger(ledger)
-  if (backedUp) result.notes.push(`state_5.sqlite backed up to ${backedUp[0]}`)
+  if (backedUp) result.notes.push(`state_5.sqlite backed up to ${backedUp}`)
   return result
 }
 
@@ -422,9 +490,10 @@ async function exportThreads(options) {
     for (const row of rows) {
       if (result.processed >= limit) break
       const meta = threadMeta(row)
+      if (meta.originator === 'dsh-codex-comm') continue
       if (ids && !ids.has(meta.id)) continue
       if (meta.archived && !options.includeArchived) continue
-      if (meta.parentThreadId !== '' && !options.includeSubagents) continue
+      if ((meta.parentThreadId !== '' || meta.source.includes('"subagent"')) && !options.includeSubagents) continue
       result.processed += 1
       try {
         history ??= openReadOnly(DatabaseSync, paths.historyDb)

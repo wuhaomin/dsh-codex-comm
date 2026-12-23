@@ -125,10 +125,14 @@ console.log('second import:', JSON.stringify({
   skipped: again.results[0].skipped,
 }))
 assert.equal(again.results[0].imported, 0, 'a second sync must not duplicate')
-assert.equal(again.results[0].skipped, before, 'every known thread must be skipped')
+assert.equal(again.results[0].skipped, before + importResult.skipped, 'known and unreadable threads are skipped')
 assert.equal(sessions.size, before, 'session count must not grow')
 
-// --- export back out --------------------------------------------------------
+// An imported mirror must never loop back as a new Codex thread.
+const echo = await registered.get('comm_sync').execute({ direction: 'dsh-to-codex' })
+assert.equal(echo.results[0].exported, 0)
+const sample = sessions.values().next().value
+sessions.set('session-native', { header: { ...sample.header, id: 'session-native' }, events: sample.events })
 const exported = await registered.get('comm_sync').execute({ direction: 'dsh-to-codex', limit: 10 })
 const exportResult = exported.results[0]
 console.log('export:', JSON.stringify({
@@ -139,7 +143,7 @@ console.log('export:', JSON.stringify({
   failed: exportResult.failed,
   notes: exportResult.notes,
 }))
-assert.ok(exportResult.exported > 0, 'DSH sessions must export')
+assert.deepEqual(exportResult.files.map(file => file.sessionId), ['session-native'])
 assert.equal(exportResult.failed, 0, 'no export may fail')
 
 const status1 = await registered.get('comm_status').execute({})

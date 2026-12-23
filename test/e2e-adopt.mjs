@@ -1,7 +1,9 @@
 // End-to-end: DSH exports -> Codex skill adopts, against a COPY of the Codex store.
 // Run: node test/e2e-adopt.mjs
 import assert from 'node:assert/strict'
-import { cpSync, mkdtempSync, readFileSync, existsSync, readdirSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, existsSync } from 'node:fs'
+import { DatabaseSync } from 'node:sqlite'
+import { threadToDshEvents } from '../lib/to-dsh.js'
 import { tmpdir, homedir } from 'node:os'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
@@ -13,11 +15,10 @@ const fakeCodex = join(work, 'codex')
 const commHome = join(work, 'comm')
 
 // --- copy the Codex store so nothing real is touched ------------------------
-cpSync(join(realCodex, 'state_5.sqlite'), join(fakeCodex, 'state_5.sqlite'))
-for (const suffix of ['-wal', '-shm']) {
-  const source = join(realCodex, 'state_5.sqlite' + suffix)
-  if (existsSync(source)) cpSync(source, join(fakeCodex, 'state_5.sqlite' + suffix))
-}
+mkdirSync(fakeCodex)
+const original = new DatabaseSync(join(realCodex, 'state_5.sqlite'), { readOnly: true })
+original.prepare('VACUUM INTO ?').run(join(fakeCodex, 'state_5.sqlite'))
+original.close()
 console.log('copied Codex store to', fakeCodex)
 
 // --- DSH side: import one thread, then export it ----------------------------
@@ -61,14 +62,23 @@ const ctx = {
   logger: { warn() {} },
   tools: { register(tool) { registered.set(tool.name, tool) } },
 }
-apply(ctx, { codexHome: realCodex, commHome, maxThreadsPerSync: 2 })
+await apply(ctx, { codexHome: realCodex, commHome, maxThreadsPerSync: 2 })
 
 const imported = await registered.get('comm_sync').execute({ direction: 'codex-to-dsh', limit: 2 })
 assert.ok(imported.results[0].imported > 0, 'import must succeed')
+const native = { id: 'session-native', createdAt: Date.now(), cwd: process.cwd() }
+function makeEvents(count) {
+  const turns = Array.from({ length: count }, (_, i) => ({ items: [
+    { type: 'userMessage', text: 'question ' + i },
+    { type: 'agentMessage', text: 'answer ' + i },
+  ] }))
+  return threadToDshEvents({ turns, createdAtMs: native.createdAt }).events
+}
+sessions.set(native.id, { header: native, events: makeEvents(1) })
 const exported = await registered.get('comm_sync').execute({ direction: 'dsh-to-codex', limit: 10 })
 const exportResult = exported.results[0]
 console.log('DSH exported:', JSON.stringify({ exported: exportResult.exported, failed: exportResult.failed, notes: exportResult.notes }))
-assert.ok(exportResult.exported > 0, 'export must produce files')
+assert.deepEqual(exportResult.files.map(file => file.sessionId), [native.id])
 
 // --- Codex side: adopt ------------------------------------------------------
 const script = join(process.cwd(), 'skills', 'dsh-codex-comm', 'scripts', 'comm.mjs')
@@ -106,6 +116,12 @@ for (const thread of real.threads) {
   const lines = readFileSync(thread.rollout, 'utf8').trim().split('\n').map((line) => JSON.parse(line))
   assert.equal(lines[0].type, 'session_meta', 'first line must be session_meta')
   assert.equal(lines[0].ordinal, 0)
+  assert.equal(lines[0].payload.id, thread.codexThreadId)
+  assert.equal(lines[0].payload.session_id, thread.codexThreadId)
+  assert.equal(lines[0].payload.imported_from.session_id, native.id)
+  assert.equal(lines[0].payload.source, 'vscode')
+  assert.deepEqual(lines.filter(line => line.type === 'event_msg' && line.payload.message)
+    .map(line => line.payload.message), ['question 0', 'answer 0'])
   const ordinals = lines.map((line) => line.ordinal)
   assert.deepEqual(ordinals, ordinals.map((_, i) => i), 'ordinals must be dense')
   assert.ok(lines.some((line) => line.type === 'response_item' && line.payload?.type === 'message'), 'must contain messages')
@@ -132,4 +148,20 @@ for (const meta of found) {
   console.log('  ', meta.id, '|', meta.title.slice(0, 30), '| turns from projection:', thread.turns.length, '| fromRollout:', thread.fromRollout)
 }
 
+sessions.get(native.id).events = makeEvents(2)
+const update = await registered.get('comm_sync').execute({ direction: 'dsh-to-codex' })
+assert.equal(update.results[0].exported, 1)
+assert.equal(run(['status']).pendingDshExports, 1)
+assert.equal(run(['adopt', '--dry-run']).adopted, 1)
+const updated = run(['adopt'])
+assert.equal(updated.threads[0].codexThreadId, real.threads[0].codexThreadId)
+const messages = readFileSync(real.threads[0].rollout, 'utf8').trim().split('\n').map(JSON.parse)
+  .filter(line => line.type === 'event_msg' && line.payload.message).map(line => line.payload.message)
+assert.deepEqual(messages, ['question 0', 'answer 0', 'question 1', 'answer 1'])
+assert.equal(run(['adopt']).adopted, 0)
+
+if (process.argv.includes('--app-server')) {
+  const { verifyThread } = await import('./verify-thread.mjs')
+  await verifyThread(env, real.threads[0].codexThreadId, messages)
+}
 console.log('e2e-adopt: ok')

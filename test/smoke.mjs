@@ -49,6 +49,11 @@ for (const expected of ['turn/start', 'step/start', 'user/message', 'assistant/m
   assert.ok(types.includes(expected), `missing event ${expected}`)
 }
 assert.equal(built.title, 'Java 后端实战课')
+const tool = built.events.find(event => event.type === 'tool/result').data.message
+assert.equal(tool.role, 'tool')
+assert.equal(tool.toolCallId, tool.source.callId)
+assert.equal(tool.content[0].type, 'text')
+assert.deepEqual(threadToDshEvents(thread, { maxTurns: 1, maxChars: 1000 }).events, built.events)
 const seqs = built.events.map((event) => event.seq)
 assert.deepEqual(seqs, seqs.map((_, index) => index), 'seq must be dense and start at 0')
 
