@@ -1,0 +1,10 @@
+- insert:
+    - id: dsh-codex-comm
+      name: dsh-codex-comm
+      config:
+        codexHome: ''
+        commHome: ''
+        maxThreadsPerSync: 20
+        maxTurnsPerSession: 200
+        maxCharsPerMessage: 20000
+        autoSyncOnStart: false

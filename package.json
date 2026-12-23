@@ -1,0 +1,31 @@
+{
+  "name": "dsh-codex-comm",
+  "version": "1.0.0",
+  "description": "Two-way session sync between DeepSeek Harness and Codex: one repo, a DSH plugin and a Codex skill.",
+  "license": "MIT",
+  "type": "module",
+  "main": "./lib/index.js",
+  "repository": "github:wuhaomin/dsh-codex-comm",
+  "homepage": "https://github.com/wuhaomin/dsh-codex-comm",
+  "keywords": ["dsh-plugin", "deepseek-harness", "codex", "sync", "sessions"],
+  "engines": { "node": ">=22.5.0", "dsh": "*" },
+  "exports": {
+    ".": "./lib/index.js",
+    "./locale/*.json": "./locale/*.json",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib/",
+    "locale/*.json",
+    "cordis.patch.yml",
+    "icon.svg",
+    "README.md",
+    "docs/",
+    "skills/",
+    "LICENSE"
+  ],
+  "dsh": {
+    "bundle": { "patch": "./cordis.patch.yml" }
+  }
+}

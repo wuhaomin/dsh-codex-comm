@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "DSH ⇄ Codex 会话同步",
+    "description": "通过共享目录在 DeepSeek Harness 与 Codex 之间双向同步会话记录，并可同时检索两边历史。"
+  }
+}

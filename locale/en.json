@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "DSH ⇄ Codex session sync",
+    "description": "Syncs session records both ways between DeepSeek Harness and Codex through a shared folder, and searches both histories."
+  }
+}
