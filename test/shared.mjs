@@ -7,6 +7,7 @@ import { writeCodexExport } from '../lib/comm.js'
 
 const root = mkdtempSync(join(tmpdir(), 'comm-shared-'))
 const events = []
+const forked = []
 let sync
 const handle = {
   async read() { return { events } },
@@ -19,7 +20,13 @@ const handle = {
   async close() {},
 }
 const persistence = {
-  async create() { assert.equal(events.length, 0); return handle },
+  async create(header) {
+    if (header.id.endsWith('--r1')) return {
+      ...handle, async append(batch) { forked.push(...batch) }, async read() { return { events: forked } },
+    }
+    assert.equal(events.length, 0)
+    return handle
+  },
   async open() { return handle },
   async list() { return [{ id: 'session-cx3-old' }, { id: 'session-comm-example' }] },
 }
@@ -53,6 +60,12 @@ assert.deepEqual(events.filter(e => e.type === 'user/message').map(e => e.data.c
 events.push({ type: 'turn/start', seq: events.length })
 const before = events.length
 addTurn(3)
-assert.equal((await sync({})).results[0].failed, 1)
+const conflict = (await sync({})).results[0]
+assert.equal(conflict.failed, 0)
+assert.equal(conflict.conflicts, 1)
+assert.equal(conflict.imported, 1)
+assert.equal(conflict.sessions[0].title, 'codex - sample')
+assert.equal(forked.filter(e => e.type === 'user/message').length, 3)
+assert.equal((await sync({})).results[0].imported, 0)
 assert.equal(events.length, before)
 console.log('shared store, incremental append and conflict protection: ok')

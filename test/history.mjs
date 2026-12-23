@@ -37,6 +37,7 @@ const legacy = publish('1')
 assert.ok(JSON.stringify(legacy).includes('SECRET_OUTPUT'))
 assert.equal(adopt('--dry-run').adopted, 1)
 const first = adopt()
+assert.equal(first.threads[0].title, 'dsh - GOAL')
 const file = first.threads[0].rollout
 const read = () => readFileSync(file, 'utf8').trim().split('\n').map(JSON.parse)
 assert.doesNotMatch(readFileSync(file, 'utf8'), /function_call|SECRET_OUTPUT|SECRET_ARGUMENT/)

@@ -81,3 +81,8 @@ export function checkpoint(lines, maxBytes = DEFAULT_BYTES) {
   const replacement_history = [{ type: 'message', role: 'user', content: [{ type: 'input_text', text }] }]
   return { type: 'compacted', timestamp: lines.at(-1).timestamp, payload: { message: '', replacement_history } }
 }
+
+export function sourceTitle(source, value) {
+  const title = String(value ?? '').trim().replace(/^(?:(?:codex|dsh)\s+-\s+|\[(?:codex|dsh)\]\s*)+/i, '')
+  return source + ' - ' + (title || 'Untitled')
+}

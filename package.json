@@ -1,6 +1,6 @@
 {
   "name": "dsh-codex-comm",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "description": "Two-way session sync between DeepSeek Harness and Codex: one repo, a DSH plugin and a Codex skill.",
   "license": "MIT",
   "type": "module",
