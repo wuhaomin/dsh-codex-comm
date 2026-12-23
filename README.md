@@ -69,6 +69,10 @@ dsh plugin --profile desktop add "github:wuhaomin/dsh-codex-comm#main"
 
 Restart DSH after installation to reload the host service and sidebar button.
 
+A plugin linked from a local directory (`link:`) is loaded from its real path.
+Replacing a profile with a fresh template copy can delete the contents of a
+directory linked into that profile's `node_modules`; remove the link first.
+
 ### Codex
 
 Ask Codex to install the skill from this repository, or run the installer script
@@ -117,8 +121,25 @@ DSH profile patch override:
     maxThreadsPerSync: 20
     maxTurnsPerSession: 200
     maxCharsPerMessage: 20000
+    maxContextBytes: 24576   # imported context only, measured as UTF-8 bytes
     autoSyncOnStart: false
 ```
+
+## Continuing an imported conversation
+
+When you send the first message in a Codex mirror, DSH checks the imported
+history before its own model-based compaction runs. Above 24 KiB, the plugin
+uses a local checkpoint containing the original goal and recent questions
+and answers. It leaves tool traces in the transcript and keeps them out of the
+checkpoint. The full imported event log stays on disk. Use `comm_search`
+for older details. No external summarization request is needed.
+The checkpoint records DSH's own token price for the replaced range, respects
+an active compaction lock, and never fails a turn: a guard error is logged and
+the turn continues unchanged.
+
+The limit covers only the imported prefix. DSH supplies its own instructions,
+tools and subsequent local messages. It also applies to existing mirrors
+tracked by the sync ledger. Restart DSH after updating the plugin.
 
 ## Limits
 
@@ -139,7 +160,7 @@ DSH profile patch override:
 
 ## Verification
 
-Run `node test/smoke.mjs` for the converters. With a local Codex history and
+Run `node test/smoke.mjs` and `node test/context.mjs` to check conversion and replay. With a local Codex history and
 the Codex CLI on PATH, run `node test/roundtrip.mjs` and
 `node test/e2e-adopt.mjs --app-server`. These exercise an in-memory DSH adapter
 and a temporary Codex database, including listing and reading messages through

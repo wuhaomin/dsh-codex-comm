@@ -7,4 +7,5 @@
         maxThreadsPerSync: 20
         maxTurnsPerSession: 200
         maxCharsPerMessage: 20000
+        maxContextBytes: 24576
         autoSyncOnStart: false
